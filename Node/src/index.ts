@@ -19,6 +19,7 @@ import { SSEServerTransport } from "@modelcontextprotocol/sdk/server/sse.js";
 import {
   CallToolRequestSchema,
   ListToolsRequestSchema,
+  ListPromptsRequestSchema,
 } from "@modelcontextprotocol/sdk/types.js";
 import express from "express";
 import cors from "cors";
@@ -145,6 +146,7 @@ const server = new Server(
   {
     capabilities: {
       tools: {},
+      prompts: {},
     },
   },
 );
@@ -179,6 +181,12 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
     : [insertDataTool, readDataTool, describeTableTool, updateDataTool, createTableTool, createIndexTool, dropTableTool, listTableTool, listStoredProceduresTool, describeStoredProcedureTool, listViewsTool, listFunctionsTool, listSchemasTool, getTableRowCountTool, listTriggersTool, generateSyntheticDataTool];
   
   return { tools };
+});
+
+server.setRequestHandler(ListPromptsRequestSchema, async () => {
+  // Return empty prompts array - we don't currently support prompts
+  // This prevents 400 errors from clients that call list_prompts
+  return { prompts: [] };
 });
 
 server.setRequestHandler(CallToolRequestSchema, async (request) => {
@@ -615,6 +623,9 @@ async function runHttpServer() {
               tools: {
                 listChanged: true  // Tells client that tools list can change and should be queried
               },
+              prompts: {
+                listChanged: false  // We don't currently support prompts, but declare capability
+              },
               logging: {}
             },
             serverInfo: {
@@ -825,6 +836,17 @@ async function runHttpServer() {
           }
           return;
 
+        case 'prompts/list':
+          // Handle prompts/list request - return empty array as we don't support prompts yet
+          console.log(`[${new Date().toISOString()}] Processing prompts/list request`);
+          
+          result = {
+            prompts: []  // Return empty array - valid MCP response for servers without prompts
+          };
+          
+          console.log(`[${new Date().toISOString()}] prompts/list returning empty array (not supported)`);
+          break;
+
         case 'ping':
           // Handle ping request for health check - respond immediately
           console.log(`[${new Date().toISOString()}] Processing ping request`);
@@ -953,18 +975,19 @@ async function runHttpServer() {
     }
   });
   
-  // Start the HTTP server
-  const httpServer = app.listen(port, () => {
-    console.log(`MCP Server running on HTTP at port ${port}`);
-    console.log(`Health check: http://localhost:${port}/health`);
-    console.log(`MCP JSON-RPC 2.0 endpoint: http://localhost:${port}/mcp`);
-    console.log(`MCP SSE endpoint (legacy): http://localhost:${port}/mcp/sse`);
-    console.log(`Tools endpoint: http://localhost:${port}/mcp/tools`);
-    console.log(`Introspection: http://localhost:${port}/mcp/introspect`);
-  });
+  // Start the HTTP server and return a promise that keeps the process alive
+  return new Promise<void>((resolve, reject) => {
+    const httpServer = app.listen(port, () => {
+      console.log(`MCP Server running on HTTP at port ${port}`);
+      console.log(`Health check: http://localhost:${port}/health`);
+      console.log(`MCP JSON-RPC 2.0 endpoint: http://localhost:${port}/mcp`);
+      console.log(`MCP SSE endpoint (legacy): http://localhost:${port}/mcp/sse`);
+      console.log(`Tools endpoint: http://localhost:${port}/mcp/tools`);
+      console.log(`Introspection: http://localhost:${port}/mcp/introspect`);
+    }).on('error', reject);
   
-  // Graceful shutdown
-  const shutdown = async () => {
+    // Graceful shutdown
+    const shutdown = async () => {
     console.log('Shutting down gracefully...');
     
     // Close all connection pools
@@ -994,6 +1017,7 @@ async function runHttpServer() {
   
   process.on('SIGTERM', shutdown);
   process.on('SIGINT', shutdown);
+  });
 }
 
 runServer().catch((error) => {

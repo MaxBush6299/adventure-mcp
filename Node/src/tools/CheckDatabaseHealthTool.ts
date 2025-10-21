@@ -42,20 +42,6 @@ export class CheckDatabaseHealthTool implements Tool {
 
       // Comprehensive health check query
       const query = `
-        -- Database size and space usage
-        DECLARE @DatabaseSize TABLE (
-          database_name NVARCHAR(128),
-          size_mb DECIMAL(18,2),
-          unallocated_space_mb DECIMAL(18,2),
-          reserved_mb DECIMAL(18,2),
-          data_mb DECIMAL(18,2),
-          index_size_mb DECIMAL(18,2),
-          unused_mb DECIMAL(18,2)
-        );
-
-        INSERT INTO @DatabaseSize
-        EXEC sp_spaceused @updateusage = 'TRUE';
-
         -- Get database properties
         SELECT 
           -- Basic Info
@@ -66,12 +52,14 @@ export class CheckDatabaseHealthTool implements Tool {
           DATABASEPROPERTYEX(DB_NAME(), 'IsAutoClose') AS auto_close,
           DATABASEPROPERTYEX(DB_NAME(), 'IsAutoShrink') AS auto_shrink,
           
-          -- Size and Space
-          (SELECT size_mb FROM @DatabaseSize) AS total_size_mb,
-          (SELECT unallocated_space_mb FROM @DatabaseSize) AS unallocated_space_mb,
-          (SELECT data_mb FROM @DatabaseSize) AS data_used_mb,
-          (SELECT index_size_mb FROM @DatabaseSize) AS index_used_mb,
-          (SELECT unused_mb FROM @DatabaseSize) AS unused_mb,
+          -- Size and Space (using sys.database_files instead of sp_spaceused)
+          (SELECT SUM(size) * 8.0 / 1024 FROM sys.database_files) AS total_size_mb,
+          (SELECT SUM(size - CAST(FILEPROPERTY(name, 'SpaceUsed') AS INT)) * 8.0 / 1024 
+           FROM sys.database_files WHERE type = 0) AS unallocated_space_mb,
+          (SELECT SUM(CAST(FILEPROPERTY(name, 'SpaceUsed') AS INT)) * 8.0 / 1024 
+           FROM sys.database_files WHERE type = 0) AS data_used_mb,
+          NULL AS index_used_mb,
+          NULL AS unused_mb,
           
           -- File Information
           (SELECT COUNT(*) FROM sys.master_files WHERE database_id = DB_ID() AND type = 0) AS data_files_count,
@@ -96,25 +84,13 @@ export class CheckDatabaseHealthTool implements Tool {
           FROM sys.master_files 
           WHERE database_id = DB_ID() AND type = 1) AS log_file_growth,
           
-          -- Backup Information
-          (SELECT MAX(backup_finish_date) 
-           FROM msdb.dbo.backupset 
-           WHERE database_name = DB_NAME() AND type = 'D') AS last_full_backup,
-          
-          (SELECT MAX(backup_finish_date) 
-           FROM msdb.dbo.backupset 
-           WHERE database_name = DB_NAME() AND type = 'I') AS last_differential_backup,
-          
-          (SELECT MAX(backup_finish_date) 
-           FROM msdb.dbo.backupset 
-           WHERE database_name = DB_NAME() AND type = 'L') AS last_log_backup,
-          
-          -- Days since last full backup
-          DATEDIFF(DAY, 
-            (SELECT MAX(backup_finish_date) 
-             FROM msdb.dbo.backupset 
-             WHERE database_name = DB_NAME() AND type = 'D'), 
-            GETDATE()) AS days_since_full_backup,
+          -- Backup Information (Azure SQL Database)
+          -- Note: Azure SQL Database automatic backups are not visible via msdb
+          -- Use Azure Portal or REST API to check backup status
+          NULL AS last_full_backup,
+          NULL AS last_differential_backup,
+          NULL AS last_log_backup,
+          NULL AS days_since_full_backup,
           
           -- Database creation and last modification
           (SELECT create_date FROM sys.databases WHERE name = DB_NAME()) AS database_created_date,
@@ -125,11 +101,9 @@ export class CheckDatabaseHealthTool implements Tool {
           -- Health Status Assessment
           CASE 
             WHEN DATABASEPROPERTYEX(DB_NAME(), 'Status') != 'ONLINE' THEN 'CRITICAL: Database is not online'
-            WHEN DATEDIFF(DAY, (SELECT MAX(backup_finish_date) FROM msdb.dbo.backupset WHERE database_name = DB_NAME() AND type = 'D'), GETDATE()) > 7 
-              THEN 'WARNING: No full backup in 7+ days'
             WHEN (SELECT SUM(CAST(FILEPROPERTY(name, 'SpaceUsed') AS BIGINT)) * 100.0 / SUM(size) FROM sys.database_files WHERE type = 1) > 80
               THEN 'WARNING: Transaction log is over 80% full'
-            WHEN (SELECT unallocated_space_mb FROM @DatabaseSize) < 100
+            WHEN (SELECT SUM(size - CAST(FILEPROPERTY(name, 'SpaceUsed') AS INT)) * 8.0 / 1024 FROM sys.database_files WHERE type = 0) < 100
               THEN 'WARNING: Less than 100 MB unallocated space'
             ELSE 'OK: Database appears healthy'
           END AS health_status,
@@ -141,15 +115,11 @@ export class CheckDatabaseHealthTool implements Tool {
             ELSE ''
           END +
           CASE 
-            WHEN DATEDIFF(DAY, (SELECT MAX(backup_finish_date) FROM msdb.dbo.backupset WHERE database_name = DB_NAME() AND type = 'D'), GETDATE()) > 7 
-              THEN 'Schedule regular full backups. '
+            WHEN (SELECT SUM(CAST(FILEPROPERTY(name, 'SpaceUsed') AS BIGINT)) * 100.0 / SUM(size) FROM sys.database_files WHERE type = 1) > 80
+              THEN 'Transaction log is filling up - consider increasing log size. '
             ELSE ''
           END +
-          CASE 
-            WHEN (SELECT SUM(CAST(FILEPROPERTY(name, 'SpaceUsed') AS BIGINT)) * 100.0 / SUM(size) FROM sys.database_files WHERE type = 1) > 80
-              THEN 'Transaction log is filling up - consider log backup or increase log size. '
-            ELSE ''
-          END AS recommendations
+          'Note: Azure SQL Database performs automatic backups. Check Azure Portal for backup status. ' AS recommendations
       `;
 
       const result = await request.query(query);

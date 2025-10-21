@@ -23,7 +23,7 @@
         </set-header>
 
         <!-- Update backend service URL to current container IP -->
-        <set-backend-service base-url="http://4.156.202.65:8080" />
+        <set-backend-service base-url="http://52.146.59.11:8080" />
     </inbound>
     <backend>
         <base />
