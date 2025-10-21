@@ -11,7 +11,7 @@ $Location = "eastus"
 $ContainerGroupName = "mssql-mcp-server-v2"
 $AcrName = "advenworks"
 $AcrServer = "$AcrName.azurecr.io"
-$ContainerImage = "$AcrServer/mssql-mcp-server:streamable"
+$ContainerImage = if ($env:containerImage) { $env:containerImage } else { "$AcrServer/mssql-mcp-server:streamable" }
 
 # SQL Configuration
 $SqlServerName = "adventureworks8700.database.windows.net"
