@@ -40,8 +40,21 @@ export class DescribeTableTool implements Tool {
         request = new sql.Request();
       }
       
-      const query = `SELECT COLUMN_NAME as name, DATA_TYPE as type FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = @tableName`;
-      request.input("tableName", sql.NVarChar, tableName);
+      // Parse schema.table format if provided
+      let schema = 'dbo'; // default schema
+      let table = tableName;
+      
+      if (tableName.includes('.')) {
+        const parts = tableName.split('.');
+        schema = parts[0].replace(/[\[\]]/g, ''); // remove brackets if present
+        table = parts[1].replace(/[\[\]]/g, ''); // remove brackets if present
+      } else {
+        table = tableName.replace(/[\[\]]/g, '');
+      }
+      
+      const query = `SELECT COLUMN_NAME as name, DATA_TYPE as type, IS_NULLABLE as nullable FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = @schema AND TABLE_NAME = @tableName ORDER BY ORDINAL_POSITION`;
+      request.input("schema", sql.NVarChar, schema);
+      request.input("tableName", sql.NVarChar, table);
       const result = await request.query(query);
       return {
         success: true,

@@ -15,7 +15,7 @@ $ContainerImage = if ($env:containerImage) { $env:containerImage } else { "$AcrS
 
 # SQL Configuration
 $SqlServerName = "adventureworks8700.database.windows.net"
-$SqlDatabaseName = "adventureworks"
+$SqlDatabaseName = "WideWorldImportersDW"
 
 # Azure AD Configuration
 # IMPORTANT: Set these as environment variables or replace with your values
