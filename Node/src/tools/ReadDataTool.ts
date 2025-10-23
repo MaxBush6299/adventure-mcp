@@ -280,16 +280,45 @@ export class ReadDataTool implements Tool {
     } catch (error) {
       console.error("Error executing query:", error);
       
-      // Don't expose internal error details to prevent information leakage
       const errorMessage = error instanceof Error ? error.message : 'Unknown error occurred';
-      const safeErrorMessage = errorMessage.includes('Invalid object name') 
-        ? errorMessage 
-        : 'Database query execution failed';
+      let enhancedMessage = `Failed to execute query: ${errorMessage}`;
+      let suggestion = '';
+      
+      // Provide helpful suggestions for common errors
+      if (errorMessage.includes('Invalid object name')) {
+        // Extract the object name from the error
+        const match = errorMessage.match(/Invalid object name '([^']+)'/);
+        const objectName = match ? match[1] : 'unknown table';
+        
+        suggestion = `\n\nCommon fixes:\n` +
+          `• If using schema.table format, use brackets on each part: [schema].[table] (not [schema.table])\n` +
+          `• If table name has spaces, use brackets: [Table Name]\n` +
+          `• If using reserved SQL keywords as table names, use brackets: [Order], [Status], [Date], etc.\n` +
+          `• Example: SELECT * FROM [Fact].[Sale] (NOT [Fact.Sale])\n` +
+          `• Use describe_table to verify the exact table name and schema`;
+      } else if (errorMessage.includes('Incorrect syntax')) {
+        suggestion = `\n\nCommon fixes:\n` +
+          `• Reserved keywords must be escaped with brackets: [Order], [Group], [Select]\n` +
+          `• Column names with spaces must be bracketed: [Column Name]\n` +
+          `• Schema.table references need brackets on each part: [Fact].[Sale]\n` +
+          `• Check for mismatched quotes or missing commas in JOIN conditions`;
+      } else if (errorMessage.includes('permission')) {
+        suggestion = `\n\nPermission issue:\n` +
+          `• The managed identity may not have db_datareader role\n` +
+          `• Contact your administrator to grant database read access`;
+      } else if (errorMessage.includes('timeout') || errorMessage.includes('Timeout')) {
+        suggestion = `\n\nTimeout issue:\n` +
+          `• Query is taking too long to execute\n` +
+          `• Add a TOP clause to limit results: SELECT TOP 100 ...\n` +
+          `• Add more specific WHERE conditions to filter data\n` +
+          `• Consider if the query needs optimization`;
+      }
       
       return {
         success: false,
-        message: `Failed to execute query: ${safeErrorMessage}`,
-        error: 'QUERY_EXECUTION_FAILED'
+        message: enhancedMessage + suggestion,
+        error: 'QUERY_EXECUTION_FAILED',
+        rawError: errorMessage
       };
     }
   }
